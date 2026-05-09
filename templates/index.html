@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IoT Edge Pipeline — Live Dashboard</title>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <style>
+    /* ── Reset & base ─────────────────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:        #0a0e14;
+      --surface:   #111720;
+      --border:    #1e2a38;
+      --accent:    #00d4ff;
+      --green:     #00e5a0;
+      --amber:     #ffb800;
+      --text:      #d4e4f0;
+      --muted:     #4a6070;
+      --radius:    12px;
+      --font-mono: 'Space Mono', monospace;
+      --font-head: 'Syne', sans-serif;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 14px;
+      line-height: 1.6;
+    }
+
+    /* ── Scanline overlay ─────────────────────────────────────────────────── */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-linear-gradient(
+        0deg,
+        transparent,
+        transparent 2px,
+        rgba(0,212,255,0.015) 2px,
+        rgba(0,212,255,0.015) 4px
+      );
+      pointer-events: none;
+      z-index: 1000;
+    }
+
+    /* ── Layout ───────────────────────────────────────────────────────────── */
+    .wrapper {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 32px 24px 64px;
+    }
+
+    /* ── Header ───────────────────────────────────────────────────────────── */
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 20px;
+      margin-bottom: 32px;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .brand-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.2em;
+      color: var(--accent);
+      text-transform: uppercase;
+      margin-bottom: 2px;
+    }
+
+    .brand-title {
+      font-family: var(--font-head);
+      font-size: 26px;
+      font-weight: 800;
+      color: #fff;
+      letter-spacing: -0.02em;
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 8px var(--green);
+      animation: pulse 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.5; transform: scale(0.8); }
+    }
+
+    /* ── KPI cards ────────────────────────────────────────────────────────── */
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 24px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.3s;
+    }
+
+    .kpi-card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+    }
+
+    .kpi-card.temp::before  { background: linear-gradient(90deg, var(--accent), transparent); }
+    .kpi-card.hum::before   { background: linear-gradient(90deg, var(--green), transparent); }
+    .kpi-card.soil::before  { background: linear-gradient(90deg, var(--amber), transparent); }
+
+    .kpi-label {
+      font-size: 10px;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    .kpi-value {
+      font-family: var(--font-head);
+      font-size: 36px;
+      font-weight: 800;
+      color: #fff;
+      line-height: 1;
+      transition: color 0.4s;
+    }
+
+    .kpi-card.temp  .kpi-value { color: var(--accent); }
+    .kpi-card.hum   .kpi-value { color: var(--green); }
+    .kpi-card.soil  .kpi-value { color: var(--amber); }
+
+    .kpi-unit {
+      font-size: 16px;
+      font-weight: 400;
+      color: var(--muted);
+      margin-left: 2px;
+    }
+
+    /* ── Chart panel ──────────────────────────────────────────────────────── */
+    .chart-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px 28px 20px;
+    }
+
+    .chart-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .chart-title {
+      font-family: var(--font-head);
+      font-size: 16px;
+      font-weight: 700;
+      color: #fff;
+    }
+
+    .legend {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .legend-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+    }
+
+    .chart-container {
+      position: relative;
+      height: 340px;
+    }
+
+    /* ── Footer ───────────────────────────────────────────────────────────── */
+    footer {
+      margin-top: 32px;
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted);
+      letter-spacing: 0.08em;
+    }
+
+    footer span { color: var(--accent); }
+
+    /* ── Fade-in animation ────────────────────────────────────────────────── */
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    header { animation: fadeUp 0.5s ease both; }
+    .kpi-card:nth-child(1) { animation: fadeUp 0.5s 0.1s ease both; }
+    .kpi-card:nth-child(2) { animation: fadeUp 0.5s 0.2s ease both; }
+    .kpi-card:nth-child(3) { animation: fadeUp 0.5s 0.3s ease both; }
+    .chart-panel { animation: fadeUp 0.5s 0.4s ease both; }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+
+    <!-- Header -->
+    <header>
+      <div class="brand">
+        <span class="brand-label">ESP32 · Edge Node Alpha</span>
+        <h1 class="brand-title">IoT Edge Pipeline</h1>
+      </div>
+      <div class="status-bar">
+        <div class="status-dot"></div>
+        <span id="last-updated">Waiting for data…</span>
+      </div>
+    </header>
+
+    <!-- KPI cards -->
+    <div class="kpi-row">
+      <div class="kpi-card temp">
+        <div class="kpi-label">Temperature</div>
+        <div class="kpi-value" id="kpi-temp">—<span class="kpi-unit">°C</span></div>
+      </div>
+      <div class="kpi-card hum">
+        <div class="kpi-label">Humidity</div>
+        <div class="kpi-value" id="kpi-hum">—<span class="kpi-unit">%</span></div>
+      </div>
+      <div class="kpi-card soil">
+        <div class="kpi-label">Soil Moisture</div>
+        <div class="kpi-value" id="kpi-soil">—<span class="kpi-unit">%</span></div>
+      </div>
+    </div>
+
+    <!-- Chart -->
+    <div class="chart-panel">
+      <div class="chart-header">
+        <span class="chart-title">Live Sensor Telemetry</span>
+        <div class="legend">
+          <div class="legend-item">
+            <div class="legend-dot" style="background:#00d4ff;"></div>Temperature (°C)
+          </div>
+          <div class="legend-item">
+            <div class="legend-dot" style="background:#00e5a0;"></div>Humidity (%)
+          </div>
+          <div class="legend-item">
+            <div class="legend-dot" style="background:#ffb800;"></div>Soil Moisture (%)
+          </div>
+        </div>
+      </div>
+      <div class="chart-container">
+        <canvas id="sensorChart"></canvas>
+      </div>
+    </div>
+
+    <footer>
+      Polling <span>/api/data</span> every 4 s · IoT Edge Pipeline · Built with Flask + Chart.js
+    </footer>
+  </div>
+
+  <script>
+    // ── Chart setup ───────────────────────────────────────────────────────────
+    const ctx = document.getElementById('sensorChart').getContext('2d');
+
+    const commonDataset = (label, color) => ({
+      label,
+      data: [],
+      borderColor: color,
+      backgroundColor: color + '18',
+      borderWidth: 2,
+      pointRadius: 3,
+      pointHoverRadius: 5,
+      tension: 0.4,
+      fill: true,
+    });
+
+    const chart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          commonDataset('Temperature (°C)', '#00d4ff'),
+          commonDataset('Humidity (%)',      '#00e5a0'),
+          commonDataset('Soil Moisture (%)', '#ffb800'),
+        ],
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: { duration: 400 },
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#111720',
+            borderColor: '#1e2a38',
+            borderWidth: 1,
+            titleColor: '#d4e4f0',
+            bodyColor: '#d4e4f0',
+            padding: 12,
+          },
+        },
+        scales: {
+          x: {
+            ticks: {
+              color: '#4a6070',
+              maxRotation: 0,
+              maxTicksLimit: 8,
+              font: { family: "'Space Mono', monospace", size: 10 },
+            },
+            grid: { color: '#1e2a38' },
+          },
+          y: {
+            ticks: {
+              color: '#4a6070',
+              font: { family: "'Space Mono', monospace", size: 10 },
+            },
+            grid: { color: '#1e2a38' },
+          },
+        },
+      },
+    });
+
+    // ── Data fetching ─────────────────────────────────────────────────────────
+    async function fetchAndUpdate() {
+      try {
+        const res  = await fetch('/api/data');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+
+        if (!data.length) return;
+
+        // Labels: show only HH:MM:SS portion of timestamp
+        const labels = data.map(r => r.timestamp.split(' ')[1] || r.timestamp);
+
+        chart.data.labels           = labels;
+        chart.data.datasets[0].data = data.map(r => r.temperature);
+        chart.data.datasets[1].data = data.map(r => r.humidity);
+        chart.data.datasets[2].data = data.map(r => r.soil_moisture);
+        chart.update('active');
+
+        // Update KPI cards with the latest reading
+        const latest = data[data.length - 1];
+        document.getElementById('kpi-temp').innerHTML =
+          `${latest.temperature}<span class="kpi-unit">°C</span>`;
+        document.getElementById('kpi-hum').innerHTML =
+          `${latest.humidity}<span class="kpi-unit">%</span>`;
+        document.getElementById('kpi-soil').innerHTML =
+          `${latest.soil_moisture}<span class="kpi-unit">%</span>`;
+
+        document.getElementById('last-updated').textContent =
+          `Last update: ${new Date().toLocaleTimeString()}`;
+      } catch (err) {
+        console.warn('[dashboard] fetch error:', err);
+      }
+    }
+
+    // Poll every 4 seconds
+    fetchAndUpdate();
+    setInterval(fetchAndUpdate, 4000);
+  </script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+name: CI – Lint & Docker Build
+
+# ── Triggers ───────────────────────────────────────────────────────────────────
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+# ── Jobs ───────────────────────────────────────────────────────────────────────
+jobs:
+
+  lint:
+    name: Python Lint (flake8)
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1. Check out the repository
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2. Set up the Python version that matches our Dockerfile
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 3. Cache pip packages to speed up subsequent runs
+      - name: Cache pip
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+
+      # 4. Install only the linting dependency
+      - name: Install flake8
+        run: pip install flake8
+
+      # 5. Run flake8 across all Python source files
+      #    Configuration mirrors PEP-8 with a slightly relaxed line length (100)
+      - name: Run flake8
+        run: |
+          flake8 app.py init_db.py simulator.py \
+            --max-line-length=100 \
+            --ignore=E501,W503 \
+            --statistics
+
+  docker-build:
+    name: Docker Image Build
+    runs-on: ubuntu-latest
+    # Only run the Docker build after linting passes
+    needs: lint
+
+    steps:
+      # 1. Check out the repository
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # 2. Set up Docker Buildx for improved caching and multi-platform support
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 3. Build the Docker image (no push – CI validation only)
+      #    Cache layers between runs to keep build times fast.
+      - name: Build Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: false
+          tags: iot-edge-pipeline:ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

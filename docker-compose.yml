@@ -1,0 +1,59 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# IoT Edge Pipeline – Docker Compose
+#
+# Services:
+#   api        – Flask + Gunicorn web server (dashboard + REST API)
+#   simulator  – ESP32 sensor simulator (posts data to the API every 3 s)
+#
+# Usage:
+#   docker-compose up --build
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── Flask API ──────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: iot_api
+    restart: unless-stopped
+    ports:
+      # Map host port 5000 → container port 5000
+      - "5000:5000"
+    environment:
+      DB_PATH: /app/data/sensor_data.db
+      MAX_RECORDS: "60"
+    volumes:
+      # Persist the SQLite database on the host so data survives container restarts
+      - sqlite_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # ── ESP32 Simulator ────────────────────────────────────────────────────────
+  simulator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: iot_simulator
+    restart: unless-stopped
+    # Override the default CMD to run the simulator script instead
+    command: ["python", "simulator.py"]
+    environment:
+      # Point the simulator at the API service by its Docker Compose service name
+      API_URL: "http://api:5000/ingest"
+      INTERVAL: "3"
+    depends_on:
+      api:
+        condition: service_healthy
+
+# ── Named volume for SQLite persistence ───────────────────────────────────────
+volumes:
+  sqlite_data:
